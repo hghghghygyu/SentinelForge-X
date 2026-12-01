@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Platform operator profile and RBAC role assignment without PII",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "SECURITY_ADMIN", "DEVOPS_ENGINEER", "VIEWER"] },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "enabled", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for platform operator email and login metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "lastLoginAt", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global automation safety switch, retention policy, and thresholds per workspace",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "automationEnabled": { "type": "boolean" },
+        "maxRestartAttempts": { "type": "number" },
+        "defaultCooldownSeconds": { "type": "number" },
+        "bruteForceThreshold": { "type": "number" },
+        "retentionDays": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "automationEnabled", "maxRestartAttempts", "defaultCooldownSeconds", "bruteForceThreshold", "retentionDays", "createdAt", "updatedAt"]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Monitored Spring Boot application, container binding, and health metrics",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "environment": { "type": "string", "enum": ["Development", "Testing", "Staging", "Production"] },
+        "baseUrl": { "type": "string", "minLength": 5, "maxLength": 200 },
+        "healthEndpoint": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "containerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "prometheusTarget": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "monitoringEnabled": { "type": "boolean" },
+        "healthStatus": { "type": "string", "enum": ["HEALTHY", "DEGRADED", "UNHEALTHY", "RECOVERING"] },
+        "cpuPercent": { "type": "number" },
+        "memoryPercent": { "type": "number" },
+        "jvmHeapMb": { "type": "number" },
+        "restartCount": { "type": "number" },
+        "uptimeSeconds": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "description", "environment", "baseUrl", "healthEndpoint", "containerName", "prometheusTarget", "monitoringEnabled", "healthStatus", "cpuPercent", "memoryPercent", "jvmHeapMb", "restartCount", "uptimeSeconds", "createdAt", "updatedAt"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Security or infrastructure incident tracked through mitigation and resolution",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 500 },
+        "incidentType": { "type": "string", "enum": ["BRUTE_FORCE", "SUSPICIOUS_API", "WEB_ATTACK", "AUTH_ANOMALY", "INFRASTRUCTURE_FAILURE", "VULNERABILITY_GATE"] },
+        "severity": { "type": "string", "enum": ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "status": { "type": "string", "enum": ["NEW", "INVESTIGATING", "MITIGATING", "RESOLVED", "FALSE_POSITIVE"] },
+        "source": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sourceIp": { "type": "string", "maxLength": 64 },
+        "remediationAction": { "type": "string", "maxLength": 120 },
+        "remediationResult": { "type": "string", "maxLength": 240 },
+        "detectedAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "applicationId", "applicationName", "title", "description", "incidentType", "severity", "status", "source", "sourceIp", "remediationAction", "remediationResult", "detectedAt", "resolvedAt", "createdAt", "updatedAt"]
+    },
+    "SecurityEvent": {
+      "title": "SecurityEvent",
+      "description": "Runtime security event emitted by ModSecurity CRS, auth filter, or Prometheus alerts",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "incidentId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "sourceIp": { "type": "string", "maxLength": 64 },
+        "endpoint": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "severity": { "type": "string", "enum": ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "detectionRule": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "blocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "applicationId", "applicationName", "incidentId", "eventType", "sourceIp", "endpoint", "severity", "detectionRule", "blocked", "createdAt"]
+    },
+    "RemediationPolicy": {
+      "title": "RemediationPolicy",
+      "description": "Allowlisted automated remediation rule with cooldown and max attempt guardrails",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "triggerType": { "type": "string", "enum": ["BRUTE_FORCE", "SUSPICIOUS_API", "WEB_ATTACK", "CONTAINER_UNHEALTHY", "HIGH_MEMORY", "CRASH_LOOP"] },
+        "actionType": { "type": "string", "enum": ["BLOCK_IP", "APPLY_RATE_LIMIT", "GATEWAY_BLOCK", "REVOKE_SESSION", "RESTART_CONTAINER", "ESCALATE_INCIDENT"] },
+        "enabled": { "type": "boolean" },
+        "maxAttempts": { "type": "number" },
+        "cooldownSeconds": { "type": "number" },
+        "blockDurationMinutes": { "type": "number" },
+        "description": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "triggerType", "actionType", "enabled", "maxAttempts", "cooldownSeconds", "blockDurationMinutes", "description", "createdAt", "updatedAt"]
+    },
+    "RemediationExecution": {
+      "title": "RemediationExecution",
+      "description": "Execution record of an automated or operator-triggered remediation action",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "incidentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "policyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "policyName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actionType": { "type": "string", "enum": ["BLOCK_IP", "APPLY_RATE_LIMIT", "GATEWAY_BLOCK", "REVOKE_SESSION", "RESTART_CONTAINER", "ESCALATE_INCIDENT"] },
+        "status": { "type": "string", "enum": ["SUCCEEDED", "FAILED", "ESCALATED", "SKIPPED_KILL_SWITCH"] },
+        "target": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "durationMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "incidentId", "policyId", "policyName", "actionType", "status", "target", "summary", "durationMs", "createdAt"]
+    },
+    "IpBlock": {
+      "title": "IpBlock",
+      "description": "Temporary or active IP block enforced at the Nginx/ModSecurity gateway",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ipAddress": { "type": "string", "minLength": 7, "maxLength": 64 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "incidentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "expiresAtLabel": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ipAddress", "reason", "incidentId", "active", "expiresAtLabel", "createdAt", "updatedAt"]
+    },
+    "ScanRun": {
+      "title": "ScanRun",
+      "description": "CI/CD security scan execution from SonarCloud, Gitleaks, Trivy, or OWASP ZAP",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "scanner": { "type": "string", "enum": ["SonarCloud", "Gitleaks", "Trivy", "OWASP ZAP"] },
+        "status": { "type": "string", "enum": ["PASSED", "BLOCKED", "WARNING", "RUNNING"] },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "commitSha": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "findingsCount": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "applicationId", "applicationName", "scanner", "status", "branch", "commitSha", "findingsCount", "durationSec", "createdAt"]
+    },
+    "ScanFinding": {
+      "title": "ScanFinding",
+      "description": "Vulnerability or secret finding identified during a security scan run",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scanRunId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scanner": { "type": "string", "enum": ["SonarCloud", "Gitleaks", "Trivy", "OWASP ZAP"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "severity": { "type": "string", "enum": ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "category": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "component": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "fixed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "scanRunId", "applicationId", "scanner", "title", "severity", "category", "description", "component", "fixed", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail of operator actions, logins, and automated responses",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "resourceType": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "actorUid", "actorLabel", "action", "resourceType", "resourceId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Operator account and RBAC role assignment"
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated operator PII and login timestamps"
+    },
+    "/platform_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global automation safety switches and detection thresholds"
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Monitored Spring Boot applications and container health snapshots"
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "Security and infrastructure incidents"
+    },
+    "/security_events/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityEvent" },
+      "description": "Runtime security events from WAF, auth filters, and Prometheus alerts"
+    },
+    "/remediation_policies/{policyId}": {
+      "schema": { "$ref": "#/entities/RemediationPolicy" },
+      "description": "Allowlisted automated remediation rules"
+    },
+    "/remediation_executions/{executionId}": {
+      "schema": { "$ref": "#/entities/RemediationExecution" },
+      "description": "Execution records of remediation actions"
+    },
+    "/ip_blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/IpBlock" },
+      "description": "Gateway IP blocklist entries"
+    },
+    "/scan_runs/{scanRunId}": {
+      "schema": { "$ref": "#/entities/ScanRun" },
+      "description": "CI/CD security scan runs"
+    },
+    "/scan_findings/{findingId}": {
+      "schema": { "$ref": "#/entities/ScanFinding" },
+      "description": "Security scan findings linked to scan runs"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable platform audit log entries"
+    }
+  }
+}

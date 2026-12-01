@@ -1,0 +1,26 @@
+groups:
+  - name: sentinelforge-runtime-alerts
+    rules:
+      - alert: HighJvmHeapPressure
+        expr: jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"} > 0.80
+        for: 2m
+        labels:
+          severity: HIGH
+        annotations:
+          summary: "JVM heap above 80% on {{ $labels.application }}"
+
+      - alert: ContainerReadinessDown
+        expr: up{job="spring-actuator"} == 0
+        for: 30s
+        labels:
+          severity: CRITICAL
+        annotations:
+          summary: "Service {{ $labels.application }} failed actuator readiness probe"
+
+      - alert: Http5xxErrorSpike
+        expr: rate(http_server_requests_seconds_count{status=~"5.."}[2m]) > 0.05
+        for: 1m
+        labels:
+          severity: HIGH
+        annotations:
+          summary: "Elevated HTTP 5xx error rate on {{ $labels.application }}"

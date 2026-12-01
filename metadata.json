@@ -1,0 +1,8 @@
+{
+  "name": "SentinelForge X",
+  "description": "Intelligent Cybersecurity & Self-Healing DevSecOps Platform for continuous monitoring, threat detection, and automated remediation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

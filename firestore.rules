@@ -1,0 +1,457 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'wlalaw289@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwnerOrAdmin(uid) {
+      return isOwner(uid) || isBootstrappedSuperAdmin();
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'enabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'enabled', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['SUPER_ADMIN', 'SECURITY_ADMIN', 'DEVOPS_ENGINEER', 'VIEWER']
+        && data.enabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'lastLoginAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'lastLoginAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.lastLoginAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['ownerUid', 'automationEnabled', 'maxRestartAttempts', 'defaultCooldownSeconds', 'bruteForceThreshold', 'retentionDays', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'automationEnabled', 'maxRestartAttempts', 'defaultCooldownSeconds', 'bruteForceThreshold', 'retentionDays', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.automationEnabled is bool
+        && data.maxRestartAttempts is number && data.maxRestartAttempts >= 1 && data.maxRestartAttempts <= 10
+        && data.defaultCooldownSeconds is number && data.defaultCooldownSeconds >= 10 && data.defaultCooldownSeconds <= 3600
+        && data.bruteForceThreshold is number && data.bruteForceThreshold >= 2 && data.bruteForceThreshold <= 100
+        && data.retentionDays is number && data.retentionDays >= 7 && data.retentionDays <= 365
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'description', 'environment', 'baseUrl', 'healthEndpoint', 'containerName', 'prometheusTarget', 'monitoringEnabled', 'healthStatus', 'cpuPercent', 'memoryPercent', 'jvmHeapMb', 'restartCount', 'uptimeSeconds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'name', 'description', 'environment', 'baseUrl', 'healthEndpoint', 'containerName', 'prometheusTarget', 'monitoringEnabled', 'healthStatus', 'cpuPercent', 'memoryPercent', 'jvmHeapMb', 'restartCount', 'uptimeSeconds', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 300
+        && data.environment in ['Development', 'Testing', 'Staging', 'Production']
+        && data.baseUrl is string && data.baseUrl.size() >= 5 && data.baseUrl.size() <= 200
+        && data.healthEndpoint is string && data.healthEndpoint.size() >= 1 && data.healthEndpoint.size() <= 120
+        && data.containerName is string && data.containerName.size() >= 2 && data.containerName.size() <= 80
+        && data.prometheusTarget is string && data.prometheusTarget.size() >= 2 && data.prometheusTarget.size() <= 120
+        && data.monitoringEnabled is bool
+        && data.healthStatus in ['HEALTHY', 'DEGRADED', 'UNHEALTHY', 'RECOVERING']
+        && data.cpuPercent is number && data.cpuPercent >= 0 && data.cpuPercent <= 100
+        && data.memoryPercent is number && data.memoryPercent >= 0 && data.memoryPercent <= 100
+        && data.jvmHeapMb is number && data.jvmHeapMb >= 0 && data.jvmHeapMb <= 65536
+        && data.restartCount is number && data.restartCount >= 0 && data.restartCount <= 1000
+        && data.uptimeSeconds is number && data.uptimeSeconds >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['ownerUid', 'applicationId', 'applicationName', 'title', 'description', 'incidentType', 'severity', 'status', 'source', 'sourceIp', 'remediationAction', 'remediationResult', 'detectedAt', 'resolvedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'applicationId', 'applicationName', 'title', 'description', 'incidentType', 'severity', 'status', 'source', 'sourceIp', 'remediationAction', 'remediationResult', 'detectedAt', 'resolvedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.applicationId)
+        && data.applicationName is string && data.applicationName.size() >= 1 && data.applicationName.size() <= 80
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 3 && data.description.size() <= 500
+        && data.incidentType in ['BRUTE_FORCE', 'SUSPICIOUS_API', 'WEB_ATTACK', 'AUTH_ANOMALY', 'INFRASTRUCTURE_FAILURE', 'VULNERABILITY_GATE']
+        && data.severity in ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+        && data.status in ['NEW', 'INVESTIGATING', 'MITIGATING', 'RESOLVED', 'FALSE_POSITIVE']
+        && data.source is string && data.source.size() >= 2 && data.source.size() <= 80
+        && data.sourceIp is string && data.sourceIp.size() <= 64
+        && data.remediationAction is string && data.remediationAction.size() <= 120
+        && data.remediationResult is string && data.remediationResult.size() <= 240
+        && data.detectedAt is timestamp
+        && data.resolvedAt is string && data.resolvedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityEvent(data) {
+      return data.keys().hasAll(['ownerUid', 'applicationId', 'applicationName', 'incidentId', 'eventType', 'sourceIp', 'endpoint', 'severity', 'detectionRule', 'blocked', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'applicationId', 'applicationName', 'incidentId', 'eventType', 'sourceIp', 'endpoint', 'severity', 'detectionRule', 'blocked', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.applicationId)
+        && data.applicationName is string && data.applicationName.size() >= 1 && data.applicationName.size() <= 80
+        && data.incidentId is string && data.incidentId.size() <= 128
+        && data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 64
+        && data.sourceIp is string && data.sourceIp.size() <= 64
+        && data.endpoint is string && data.endpoint.size() >= 1 && data.endpoint.size() <= 160
+        && data.severity in ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+        && data.detectionRule is string && data.detectionRule.size() >= 2 && data.detectionRule.size() <= 120
+        && data.blocked is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRemediationPolicy(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'triggerType', 'actionType', 'enabled', 'maxAttempts', 'cooldownSeconds', 'blockDurationMinutes', 'description', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'name', 'triggerType', 'actionType', 'enabled', 'maxAttempts', 'cooldownSeconds', 'blockDurationMinutes', 'description', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.triggerType in ['BRUTE_FORCE', 'SUSPICIOUS_API', 'WEB_ATTACK', 'CONTAINER_UNHEALTHY', 'HIGH_MEMORY', 'CRASH_LOOP']
+        && data.actionType in ['BLOCK_IP', 'APPLY_RATE_LIMIT', 'GATEWAY_BLOCK', 'REVOKE_SESSION', 'RESTART_CONTAINER', 'ESCALATE_INCIDENT']
+        && data.enabled is bool
+        && data.maxAttempts is number && data.maxAttempts >= 1 && data.maxAttempts <= 10
+        && data.cooldownSeconds is number && data.cooldownSeconds >= 10 && data.cooldownSeconds <= 3600
+        && data.blockDurationMinutes is number && data.blockDurationMinutes >= 1 && data.blockDurationMinutes <= 1440
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRemediationExecution(data) {
+      return data.keys().hasAll(['ownerUid', 'incidentId', 'policyId', 'policyName', 'actionType', 'status', 'target', 'summary', 'durationMs', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'incidentId', 'policyId', 'policyName', 'actionType', 'status', 'target', 'summary', 'durationMs', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.incidentId)
+        && isValidId(data.policyId)
+        && data.policyName is string && data.policyName.size() >= 1 && data.policyName.size() <= 100
+        && data.actionType in ['BLOCK_IP', 'APPLY_RATE_LIMIT', 'GATEWAY_BLOCK', 'REVOKE_SESSION', 'RESTART_CONTAINER', 'ESCALATE_INCIDENT']
+        && data.status in ['SUCCEEDED', 'FAILED', 'ESCALATED', 'SKIPPED_KILL_SWITCH']
+        && data.target is string && data.target.size() >= 1 && data.target.size() <= 120
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 240
+        && data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 300000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIpBlock(data) {
+      return data.keys().hasAll(['ownerUid', 'ipAddress', 'reason', 'incidentId', 'active', 'expiresAtLabel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'ipAddress', 'reason', 'incidentId', 'active', 'expiresAtLabel', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.ipAddress is string && data.ipAddress.size() >= 7 && data.ipAddress.size() <= 64
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 200
+        && isValidId(data.incidentId)
+        && data.active is bool
+        && data.expiresAtLabel is string && data.expiresAtLabel.size() >= 3 && data.expiresAtLabel.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScanRun(data) {
+      return data.keys().hasAll(['ownerUid', 'applicationId', 'applicationName', 'scanner', 'status', 'branch', 'commitSha', 'findingsCount', 'durationSec', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'applicationId', 'applicationName', 'scanner', 'status', 'branch', 'commitSha', 'findingsCount', 'durationSec', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.applicationId)
+        && data.applicationName is string && data.applicationName.size() >= 1 && data.applicationName.size() <= 80
+        && data.scanner in ['SonarCloud', 'Gitleaks', 'Trivy', 'OWASP ZAP']
+        && data.status in ['PASSED', 'BLOCKED', 'WARNING', 'RUNNING']
+        && data.branch is string && data.branch.size() >= 1 && data.branch.size() <= 80
+        && data.commitSha is string && data.commitSha.size() >= 4 && data.commitSha.size() <= 40
+        && data.findingsCount is number && data.findingsCount >= 0 && data.findingsCount <= 500
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 7200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidScanFinding(data) {
+      return data.keys().hasAll(['ownerUid', 'scanRunId', 'applicationId', 'scanner', 'title', 'severity', 'category', 'description', 'component', 'fixed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'scanRunId', 'applicationId', 'scanner', 'title', 'severity', 'category', 'description', 'component', 'fixed', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.scanRunId)
+        && isValidId(data.applicationId)
+        && data.scanner in ['SonarCloud', 'Gitleaks', 'Trivy', 'OWASP ZAP']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.severity in ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 64
+        && data.description is string && data.description.size() >= 3 && data.description.size() <= 400
+        && data.component is string && data.component.size() >= 2 && data.component.size() <= 140
+        && data.fixed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['ownerUid', 'actorUid', 'actorLabel', 'action', 'resourceType', 'resourceId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'actorUid', 'actorLabel', 'action', 'resourceType', 'resourceId', 'details', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.actorUid)
+        && data.actorLabel is string && data.actorLabel.size() >= 1 && data.actorLabel.size() <= 100
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.resourceType is string && data.resourceType.size() >= 2 && data.resourceType.size() <= 64
+        && data.resourceId is string && data.resourceId.size() <= 128
+        && data.details is string && data.details.size() >= 2 && data.details.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerOrAdmin(userId);
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserAccount(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == 'VIEWER' && incoming().enabled == true)
+          || (isOwner(userId) && isBootstrappedSuperAdmin() && incoming().role == 'SUPER_ADMIN')
+          || isBootstrappedSuperAdmin()
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'enabled', 'displayName', 'updatedAt']))
+          || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isBootstrappedSuperAdmin();
+
+      match /private/{infoId} {
+        allow get: if isValidId(userId) && infoId == 'info' && isOwnerOrAdmin(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && infoId == 'info'
+          && isOwnerOrAdmin(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == userId
+          && incoming().lastLoginAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && infoId == 'info'
+          && isOwnerOrAdmin(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'lastLoginAt', 'updatedAt']);
+        allow delete: if isValidId(userId) && infoId == 'info' && isBootstrappedSuperAdmin();
+      }
+    }
+
+    match /platform_settings/{settingId} {
+      allow get: if isValidId(settingId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(settingId)
+        && isVerified()
+        && isValidPlatformSettings(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isOwnerOrAdmin(existing().ownerUid)
+        && isValidPlatformSettings(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['automationEnabled', 'maxRestartAttempts', 'defaultCooldownSeconds', 'bruteForceThreshold', 'retentionDays', 'updatedAt']);
+      allow delete: if isValidId(settingId) && isBootstrappedSuperAdmin();
+    }
+
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(applicationId)
+        && isVerified()
+        && isValidApplication(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(applicationId)
+        && isOwnerOrAdmin(existing().ownerUid)
+        && isValidApplication(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['monitoringEnabled', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['healthStatus', 'cpuPercent', 'memoryPercent', 'jvmHeapMb', 'restartCount', 'uptimeSeconds', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'environment', 'baseUrl', 'healthEndpoint', 'containerName', 'prometheusTarget', 'monitoringEnabled', 'updatedAt'])
+        );
+      allow delete: if isValidId(applicationId) && isOwnerOrAdmin(existing().ownerUid);
+    }
+
+    match /incidents/{incidentId} {
+      allow get: if isValidId(incidentId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(incidentId)
+        && isVerified()
+        && isValidIncident(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/applications/$(incoming().applicationId))
+        && get(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.ownerUid == incoming().ownerUid;
+      allow update: if isValidId(incidentId)
+        && isOwnerOrAdmin(existing().ownerUid)
+        && isValidIncident(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().applicationId == existing().applicationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().status != 'RESOLVED' && existing().status != 'FALSE_POSITIVE'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remediationAction', 'remediationResult', 'resolvedAt', 'updatedAt']))
+          || (isBootstrappedSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'severity', 'remediationAction', 'remediationResult', 'resolvedAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(incidentId) && isBootstrappedSuperAdmin();
+    }
+
+    match /security_events/{eventId} {
+      allow get: if isValidId(eventId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(eventId)
+        && isVerified()
+        && isValidSecurityEvent(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/applications/$(incoming().applicationId))
+        && get(/databases/$(database)/documents/applications/$(incoming().applicationId)).data.ownerUid == incoming().ownerUid;
+      allow update: if false;
+      allow delete: if isValidId(eventId) && isBootstrappedSuperAdmin();
+    }
+
+    match /remediation_policies/{policyId} {
+      allow get: if isValidId(policyId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(policyId)
+        && isVerified()
+        && isValidRemediationPolicy(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(policyId)
+        && isOwnerOrAdmin(existing().ownerUid)
+        && isValidRemediationPolicy(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'maxAttempts', 'cooldownSeconds', 'blockDurationMinutes', 'description', 'updatedAt']);
+      allow delete: if isValidId(policyId) && isOwnerOrAdmin(existing().ownerUid);
+    }
+
+    match /remediation_executions/{executionId} {
+      allow get: if isValidId(executionId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(executionId)
+        && isVerified()
+        && isValidRemediationExecution(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/incidents/$(incoming().incidentId))
+        && exists(/databases/$(database)/documents/remediation_policies/$(incoming().policyId));
+      allow update: if false;
+      allow delete: if isValidId(executionId) && isBootstrappedSuperAdmin();
+    }
+
+    match /ip_blocks/{blockId} {
+      allow get: if isValidId(blockId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(blockId)
+        && isVerified()
+        && isValidIpBlock(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/incidents/$(incoming().incidentId));
+      allow update: if isValidId(blockId)
+        && isOwnerOrAdmin(existing().ownerUid)
+        && isValidIpBlock(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().incidentId == existing().incidentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'expiresAtLabel', 'updatedAt']);
+      allow delete: if isValidId(blockId) && isOwnerOrAdmin(existing().ownerUid);
+    }
+
+    match /scan_runs/{scanRunId} {
+      allow get: if isValidId(scanRunId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(scanRunId)
+        && isVerified()
+        && isValidScanRun(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/applications/$(incoming().applicationId));
+      allow update: if false;
+      allow delete: if isValidId(scanRunId) && isBootstrappedSuperAdmin();
+    }
+
+    match /scan_findings/{findingId} {
+      allow get: if isValidId(findingId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(findingId)
+        && isVerified()
+        && isValidScanFinding(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/scan_runs/$(incoming().scanRunId));
+      allow update: if isValidId(findingId)
+        && isOwnerOrAdmin(existing().ownerUid)
+        && isValidScanFinding(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().scanRunId == existing().scanRunId
+        && incoming().applicationId == existing().applicationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fixed', 'updatedAt']);
+      allow delete: if isValidId(findingId) && isBootstrappedSuperAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isOwnerOrAdmin(existing().ownerUid);
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isBootstrappedSuperAdmin());
+      allow create: if isValidId(logId)
+        && isVerified()
+        && isValidAuditLog(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

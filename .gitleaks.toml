@@ -1,0 +1,15 @@
+title = "SentinelForge X Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist public Firebase client config and example template placeholders"
+paths = [
+  '''^firebase-applet-config\.json$''',
+  '''^\.env\.example$''',
+]
+regexes = [
+  '''MY_GEMINI_API_KEY''',
+  '''MY_APP_URL''',
+]

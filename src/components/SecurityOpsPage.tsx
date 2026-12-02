@@ -38,7 +38,7 @@ const DETECTION_RULES = [
 ];
 
 export function SecurityOpsPage({ data }: { data: PlatformDataState }) {
-  const { firebaseUser, profile, canOperateSecurity } = useAuth();
+  const { firebaseUser, profile, canOperateSecurity, signOut, signInWithGoogle } = useAuth();
   const { applications, securityEvents, ipBlocks, settings, policies } = data;
 
   const [selectedAppId, setSelectedAppId] = useState<string>('');
@@ -117,9 +117,18 @@ export function SecurityOpsPage({ data }: { data: PlatformDataState }) {
             </p>
           </div>
           {!canOperateSecurity && (
-            <span className="text-xs text-amber-600 dark:text-amber-400">
-              Read-only role: Security Admin or Super Admin required to trigger
-            </span>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-amber-600 dark:text-amber-400">
+              <span>
+                Signed in as {firebaseUser?.email} ({profile?.role || 'VIEWER'}). Security Admin or Super Admin required to trigger.
+              </span>
+              <button
+                type="button"
+                onClick={() => void signOut().then(() => signInWithGoogle())}
+                className="px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-medium cursor-pointer"
+              >
+                Switch Google Account
+              </button>
+            </div>
           )}
         </div>
 

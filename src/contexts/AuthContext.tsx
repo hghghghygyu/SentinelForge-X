@@ -22,7 +22,10 @@ import {
 } from '../lib/firebase';
 import { BLUEPRINT_LIMITS, UserAccount, UserRole } from '../types/sentinelforge';
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'wlalaw289@gmail.com';
+const BOOTSTRAPPED_ADMIN_EMAILS = new Set([
+  'wlalaw289@gmail.com',
+  'wassimna0@gmail.com',
+]);
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -64,7 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           .trim()
           .slice(0, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
         const isBootAdmin =
-          user.emailVerified && user.email === BOOTSTRAPPED_ADMIN_EMAIL;
+          Boolean(user.emailVerified && user.email && BOOTSTRAPPED_ADMIN_EMAILS.has(user.email));
 
         const snap = await getDoc(userRef).catch((err) =>
           handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
@@ -94,12 +97,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           };
         } else {
           const data = snap.data();
+          const currentRole = (data.role as UserRole) || 'VIEWER';
+          const resolvedRole: UserRole =
+            isBootAdmin && currentRole !== 'SUPER_ADMIN' ? 'SUPER_ADMIN' : currentRole;
+
+          if (isBootAdmin && currentRole !== 'SUPER_ADMIN') {
+            await updateDoc(userRef, {
+              role: 'SUPER_ADMIN',
+              enabled: true,
+              updatedAt: serverTimestamp(),
+            }).catch((err) =>
+              handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`)
+            );
+          }
+
           resolvedProfile = {
             id: snap.id,
             uid: String(data.uid),
             displayName: String(data.displayName || safeName),
-            role: (data.role as UserRole) || 'VIEWER',
-            enabled: Boolean(data.enabled),
+            role: resolvedRole,
+            enabled: isBootAdmin ? true : Boolean(data.enabled),
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
           };

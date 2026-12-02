@@ -131,7 +131,10 @@ function ConsoleShell() {
             <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
               {profile.displayName}
             </div>
-            <div className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {firebaseUser.email}
+            </div>
+            <div className="text-xs font-mono text-blue-600 dark:text-blue-400 truncate mt-0.5">
               {profile.role}
             </div>
           </div>

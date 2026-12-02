@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Play, ShieldAlert } from 'lucide-react';
+import { Check, Download, Play, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PlatformDataState } from '../hooks/usePlatformData';
 import { formatFirestoreTime } from '../lib/firebase';
@@ -33,6 +33,7 @@ export function VulnerabilitiesCicdPage({
   const [branch, setBranch] = useState('main');
   const [scanning, setScanning] = useState(false);
   const [sevFilter, setSevFilter] = useState<'ALL' | 'OPEN' | 'FIXED'>('OPEN');
+  const [scannerFilter, setScannerFilter] = useState<'ALL' | ScannerType>('ALL');
 
   const targetApp = applications.find((a) => a.id === selectedAppId) || applications[0];
   const canScan = canOperateSecurity || canOperateDevOps;
@@ -53,11 +54,108 @@ export function VulnerabilitiesCicdPage({
     }
   };
 
+  const filteredRuns = scanRuns.filter((r) =>
+    scannerFilter === 'ALL' ? true : r.scanner === scannerFilter
+  );
+
   const filteredFindings = scanFindings.filter((f) => {
+    if (scannerFilter !== 'ALL' && f.scanner !== scannerFilter) return false;
     if (sevFilter === 'OPEN') return !f.fixed;
     if (sevFilter === 'FIXED') return f.fixed;
     return true;
   });
+
+  const toIsoString = (val: unknown) => {
+    if (val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+      return (val as { toDate: () => Date }).toDate().toISOString();
+    }
+    return formatFirestoreTime(val);
+  };
+
+  const escapeCsvCell = (value: string) => {
+    const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
+  const triggerDownload = (filename: string, content: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const reportSlug = scannerFilter === 'ALL' ? 'all-scanners' : scannerFilter.toLowerCase().replace(/\s+/g, '-');
+
+  const handleDownloadFindingsCsv = () => {
+    const header = ['Timestamp', 'Scanner', 'Severity', 'Status', 'Category', 'Title', 'Component', 'Description'];
+    const rows = filteredFindings.map((f) =>
+      [
+        escapeCsvCell(toIsoString(f.createdAt)),
+        escapeCsvCell(f.scanner),
+        escapeCsvCell(f.severity),
+        escapeCsvCell(f.fixed ? 'REMEDIATED' : 'UNRESOLVED'),
+        escapeCsvCell(f.category),
+        escapeCsvCell(f.title),
+        escapeCsvCell(f.component),
+        escapeCsvCell(f.description),
+      ].join(',')
+    );
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerDownload(
+      `sentinelforge-${reportSlug}-findings-${stamp}.csv`,
+      `${header.join(',')}\n${rows.join('\n')}\n`,
+      'text/csv;charset=utf-8'
+    );
+  };
+
+  const handleDownloadScanReportJson = () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const report = {
+      generatedAt: new Date().toISOString(),
+      platform: 'SentinelForge X',
+      scannerFilter,
+      summary: {
+        totalScanRuns: filteredRuns.length,
+        blockedRuns: filteredRuns.filter((r) => r.status === 'BLOCKED').length,
+        passedRuns: filteredRuns.filter((r) => r.status === 'PASSED').length,
+        totalFindings: filteredFindings.length,
+        unresolvedFindings: filteredFindings.filter((f) => !f.fixed).length,
+        criticalFindings: filteredFindings.filter((f) => f.severity === 'CRITICAL' && !f.fixed).length,
+      },
+      scanRuns: filteredRuns.map((r) => ({
+        id: r.id,
+        timestamp: toIsoString(r.createdAt),
+        scanner: r.scanner,
+        application: r.applicationName,
+        branch: r.branch,
+        commitSha: r.commitSha,
+        status: r.status,
+        findingsCount: r.findingsCount,
+        durationSec: r.durationSec,
+      })),
+      findings: filteredFindings.map((f) => ({
+        id: f.id,
+        timestamp: toIsoString(f.createdAt),
+        scanner: f.scanner,
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        component: f.component,
+        description: f.description,
+        fixed: f.fixed,
+      })),
+    };
+    triggerDownload(
+      `sentinelforge-${reportSlug}-report-${stamp}.json`,
+      JSON.stringify(report, null, 2),
+      'application/json;charset=utf-8'
+    );
+  };
 
   return (
     <div className="space-y-8">
@@ -142,13 +240,42 @@ export function VulnerabilitiesCicdPage({
 
       {/* Recent Scan Runs */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            Scan Execution History ({scanRuns.length})
+            Scan Execution History ({filteredRuns.length})
           </h2>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            Policy Gate Enforcement
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={scannerFilter}
+              onChange={(e) => setScannerFilter(e.target.value as 'ALL' | ScannerType)}
+              aria-label="Filter scan history by scanner"
+              className="text-xs px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200"
+            >
+              <option value="ALL">All Scanners</option>
+              <option value="Trivy">Trivy Only</option>
+              <option value="Gitleaks">Gitleaks Only</option>
+              <option value="SonarCloud">SonarCloud Only</option>
+              <option value="OWASP ZAP">OWASP ZAP Only</option>
+            </select>
+            <button
+              type="button"
+              disabled={filteredFindings.length === 0}
+              onClick={handleDownloadFindingsCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              disabled={filteredRuns.length === 0 && filteredFindings.length === 0}
+              onClick={handleDownloadScanReportJson}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Scan Report (JSON)</span>
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -164,7 +291,7 @@ export function VulnerabilitiesCicdPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
-              {scanRuns.map((run) => (
+              {filteredRuns.map((run) => (
                 <tr key={run.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
                     {run.scanner}

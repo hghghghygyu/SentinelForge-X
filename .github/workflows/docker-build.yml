@@ -45,6 +45,25 @@ jobs:
           ignore-unfixed: true
           severity: "CRITICAL"
 
+      - name: Generate downloadable Trivy image JSON report
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: "${{ env.REGISTRY }}/${{ steps.repo.outputs.image }}:${{ github.sha }}"
+          scanners: "vuln"
+          format: "json"
+          output: "trivy-image-report.json"
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Upload Trivy image report artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: trivy-image-report
+          path: trivy-image-report.json
+          retention-days: 30
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:

@@ -76,6 +76,7 @@ jobs:
           exit-code: "1"
 
       - name: Report HIGH dependency advisories
+        if: always()
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: "fs"
@@ -86,6 +87,27 @@ jobs:
           severity: "HIGH"
           ignore-unfixed: true
           exit-code: "0"
+
+      - name: Generate downloadable Trivy FS JSON report
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln"
+          skip-files: "firebase-applet-config.json"
+          format: "json"
+          output: "trivy-fs-report.json"
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Upload Trivy FS report artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: trivy-fs-report
+          path: trivy-fs-report.json
+          retention-days: 30
 
   sonarcloud-scan:
     name: SonarCloud Code Quality & Security

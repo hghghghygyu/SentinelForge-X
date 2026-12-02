@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Power, Save } from 'lucide-react';
+import { Download, Power, Save } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PlatformDataState } from '../hooks/usePlatformData';
 import { formatFirestoreTime } from '../lib/firebase';
@@ -45,9 +45,86 @@ export function AuditSettingsPage({
         log.actorLabel.toLowerCase().includes(search.toLowerCase())
     );
 
+    const toIsoString = (val: unknown) => {
+      if (val && typeof (val as { toDate?: () => Date }).toDate === 'function') {
+        return (val as { toDate: () => Date }).toDate().toISOString();
+      }
+      return formatFirestoreTime(val);
+    };
+
+    const escapeCsvCell = (value: string) => {
+      const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+
+    const triggerDownload = (filename: string, content: string, mimeType: string) => {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    };
+
+    const handleDownloadCsv = () => {
+      const header = ['Timestamp', 'Actor', 'Action', 'Resource', 'ResourceId', 'Details'];
+      const rows = filtered.map((log) =>
+        [
+          escapeCsvCell(toIsoString(log.createdAt)),
+          escapeCsvCell(log.actorLabel),
+          escapeCsvCell(log.action),
+          escapeCsvCell(log.resourceType),
+          escapeCsvCell(log.resourceId),
+          escapeCsvCell(log.details),
+        ].join(',')
+      );
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerDownload(
+        `sentinelforge-audit-report-${stamp}.csv`,
+        `${header.join(',')}\n${rows.join('\n')}\n`,
+        'text/csv;charset=utf-8'
+      );
+    };
+
+    const handleDownloadJson = () => {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const report = {
+        generatedAt: new Date().toISOString(),
+        platform: 'SentinelForge X',
+        totalEntries: filtered.length,
+        filterQuery: search || null,
+        summary: {
+          monitoredApps: data.applications.length,
+          openIncidents: data.incidents.filter(
+            (i) => i.status !== 'RESOLVED' && i.status !== 'FALSE_POSITIVE'
+          ).length,
+          activeIpBlocks: data.ipBlocks.filter((b) => b.active).length,
+          openVulnerabilities: data.scanFindings.filter((f) => !f.fixed).length,
+          automationEnabled: data.settings?.automationEnabled ?? null,
+        },
+        auditLogs: filtered.map((log) => ({
+          id: log.id,
+          timestamp: toIsoString(log.createdAt),
+          actor: log.actorLabel,
+          action: log.action,
+          resourceType: log.resourceType,
+          resourceId: log.resourceId,
+          details: log.details,
+        })),
+      };
+      triggerDownload(
+        `sentinelforge-audit-report-${stamp}.json`,
+        JSON.stringify(report, null, 2),
+        'application/json;charset=utf-8'
+      );
+    };
+
     return (
       <div className="space-y-8">
-        <div className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
               Audit Logs
@@ -56,13 +133,33 @@ export function AuditSettingsPage({
               Append-only operational trail of operator sessions, RBAC changes, simulations, and remediation actions.
             </p>
           </div>
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter action, actor, or detail..."
-            className="w-full sm:w-72 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter action, actor, or detail..."
+              className="w-full sm:w-64 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              disabled={filtered.length === 0}
+              onClick={handleDownloadCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              disabled={filtered.length === 0}
+              onClick={handleDownloadJson}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Report (JSON)</span>
+            </button>
+          </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">

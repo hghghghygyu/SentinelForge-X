@@ -1,6 +1,30 @@
 groups:
   - name: sentinelforge-runtime-alerts
     rules:
+      - alert: HighAppCpuUsage
+        expr: sentinelforge_app_cpu_percent > 85
+        for: 30s
+        labels:
+          severity: HIGH
+        annotations:
+          summary: "CPU usage above 85% on {{ $labels.application }}"
+
+      - alert: AppServiceUnhealthy
+        expr: sentinelforge_app_up == 0
+        for: 15s
+        labels:
+          severity: CRITICAL
+        annotations:
+          summary: "Monitored service {{ $labels.application }} reported UNHEALTHY"
+
+      - alert: OpenSecurityIncidentsSpike
+        expr: sentinelforge_incidents_open >= 3
+        for: 15s
+        labels:
+          severity: HIGH
+        annotations:
+          summary: "Elevated open incident count ({{ $value }} open)"
+
       - alert: HighJvmHeapPressure
         expr: jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"} > 0.80
         for: 2m

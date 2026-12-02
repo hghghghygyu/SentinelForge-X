@@ -8,6 +8,25 @@ services:
       - "3000:80"
     restart: unless-stopped
 
+  metrics-exporter:
+    image: node:22-alpine
+    container_name: sentinelforge-metrics-exporter
+    command: ["node", "/app/metrics-bridge.mjs"]
+    volumes:
+      - ./monitoring/exporter/metrics-bridge.mjs:/app/metrics-bridge.mjs:ro
+    ports:
+      - "9101:9101"
+    restart: unless-stopped
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    container_name: sentinelforge-nginx-exporter
+    command:
+      - "--nginx.scrape-uri=http://sentinelforge-web:8081/stub_status"
+    depends_on:
+      - sentinelforge-web
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v2.55.1
     container_name: sentinelforge-prometheus
@@ -19,6 +38,9 @@ services:
       - "--storage.tsdb.retention.time=15d"
     ports:
       - "9090:9090"
+    depends_on:
+      - metrics-exporter
+      - nginx-exporter
     restart: unless-stopped
 
   alertmanager:
@@ -36,8 +58,10 @@ services:
     environment:
       - GF_SECURITY_ADMIN_USER=admin
       - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/sentinelforge-dashboard.json
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "3001:3000"
     depends_on:

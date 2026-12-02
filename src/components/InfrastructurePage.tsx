@@ -1,8 +1,16 @@
-import { Check, Copy, Download, Play, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { Check, Copy, Download, ExternalLink, Play, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { PlatformDataState } from '../hooks/usePlatformData';
 import { restartApplicationContainer } from '../services/platformService';
+import {
+  checkPrometheusStatus,
+  evaluatePromQlWithLiveFallback,
+  getGrafanaDashboardUrl,
+  getPrometheusUiUrl,
+  PromQlEvaluationResult,
+  queryPrometheusRange,
+} from '../services/prometheusClient';
 import {
   buildAlertmanagerYml,
   buildAlertsYml,
@@ -13,10 +21,12 @@ import {
 } from '../utils/observabilityConfigs';
 
 const ALERTMANAGER_RULES = [
+  { name: 'HighAppCpuUsage', expr: 'sentinelforge_app_cpu_percent > 85 for 30s', severity: 'HIGH', target: 'Detection Engine' },
+  { name: 'AppServiceUnhealthy', expr: 'sentinelforge_app_up == 0 for 15s', severity: 'CRITICAL', target: 'Docker Auto-Recovery' },
+  { name: 'OpenSecurityIncidentsSpike', expr: 'sentinelforge_incidents_open >= 3 for 15s', severity: 'HIGH', target: 'Alertmanager + Incident' },
   { name: 'HighJvmHeapPressure', expr: 'jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes > 0.80', severity: 'HIGH', target: 'Detection Engine' },
   { name: 'ContainerReadinessDown', expr: 'up{job="spring-actuator"} == 0 for 30s', severity: 'CRITICAL', target: 'Docker Auto-Recovery' },
   { name: 'Http5xxErrorSpike', expr: 'rate(http_server_requests_seconds_count{status=~"5.."}[2m]) > 0.05', severity: 'HIGH', target: 'Alertmanager + Incident' },
-  { name: 'CpuSaturationWarning', expr: 'rate(process_cpu_usage[1m]) > 0.85', severity: 'MEDIUM', target: 'Ops Notification' },
 ];
 
 type InfraTab = 'telemetry' | 'promql' | 'configs';
@@ -31,19 +41,20 @@ function MiniPanelChart({
   color: string;
   unit: string;
 }) {
+  const safeValues = values.length > 0 ? values : [0, 0];
   const width = 320;
   const height = 84;
   const pad = 8;
-  const minVal = Math.min(...values);
-  const maxVal = Math.max(minVal + 1, ...values);
+  const minVal = Math.min(...safeValues);
+  const maxVal = Math.max(minVal + 1, ...safeValues);
 
-  const pts = values.map((v, idx) => {
-    const x = pad + (idx / Math.max(1, values.length - 1)) * (width - pad * 2);
+  const pts = safeValues.map((v, idx) => {
+    const x = pad + (idx / Math.max(1, safeValues.length - 1)) * (width - pad * 2);
     const y = height - pad - ((v - minVal) / (maxVal - minVal)) * (height - pad * 2);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
 
-  const latest = values[values.length - 1] ?? 0;
+  const latest = safeValues[safeValues.length - 1] ?? 0;
 
   return (
     <div className="space-y-2">
@@ -78,14 +89,98 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
   const [selectedAppId, setSelectedAppId] = useState<string>('');
   const [timeWindow, setTimeWindow] = useState<'15m' | '1h' | '6h' | '24h'>('1h');
 
+  const [promStatus, setPromStatus] = useState<{
+    connected: boolean;
+    targetsUp: number;
+    targetsTotal: number;
+  }>({ connected: false, targetsUp: 0, targetsTotal: 0 });
+
+  const [liveSeries, setLiveSeries] = useState<{
+    heap?: number[];
+    cpu?: number[];
+    nginxRps?: number[];
+    memory?: number[];
+  }>({});
+
   const [promQuery, setPromQuery] = useState<string>(PROMQL_PRESETS[0].query);
   const [executedQuery, setExecutedQuery] = useState<string>(PROMQL_PRESETS[0].query);
+  const [promResult, setPromResult] = useState<PromQlEvaluationResult>(() => ({
+    source: 'firestore',
+    ...evaluatePromQl(PROMQL_PRESETS[0].query, applications),
+  }));
+  const [queryLoading, setQueryLoading] = useState(false);
 
   const [selectedArtifact, setSelectedArtifact] = useState<ConfigArtifact>('prometheus.yml');
   const [copiedArtifact, setCopiedArtifact] = useState(false);
 
   const focusedApp =
     applications.find((a) => a.id === selectedAppId) || applications[0];
+
+  const windowMinutes =
+    timeWindow === '15m' ? 15 : timeWindow === '1h' ? 60 : timeWindow === '6h' ? 360 : 1440;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshLivePrometheus = async () => {
+      const status = await checkPrometheusStatus();
+      if (cancelled) return;
+      setPromStatus(status);
+
+      if (!status.connected || !focusedApp) {
+        setLiveSeries({});
+        return;
+      }
+
+      const appLabel = focusedApp.name.replace(/"/g, '\\"');
+      const [heapRes, cpuRes, nginxRes, memRes] = await Promise.all([
+        queryPrometheusRange(`sentinelforge_app_jvm_heap_mb{application="${appLabel}"}`, windowMinutes),
+        queryPrometheusRange(`sentinelforge_app_cpu_percent{application="${appLabel}"}`, windowMinutes),
+        queryPrometheusRange(`rate(nginx_http_requests_total[1m])`, windowMinutes),
+        queryPrometheusRange(`sentinelforge_app_memory_percent{application="${appLabel}"}`, windowMinutes),
+      ]);
+
+      if (cancelled) return;
+
+      const extract = (series: typeof heapRes, decimals = 1) => {
+        const vals = series?.[0]?.values;
+        if (!vals || vals.length === 0) return undefined;
+        return vals.map(([, v]) => Number(Number(v).toFixed(decimals)));
+      };
+
+      setLiveSeries({
+        heap: extract(heapRes, 0),
+        cpu: extract(cpuRes, 1),
+        nginxRps: extract(nginxRes, 2),
+        memory: extract(memRes, 1),
+      });
+    };
+
+    void refreshLivePrometheus();
+    const timer = setInterval(() => {
+      void refreshLivePrometheus();
+    }, 10000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [focusedApp, windowMinutes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setQueryLoading(true);
+    void evaluatePromQlWithLiveFallback(executedQuery, applications)
+      .then((res) => {
+        if (!cancelled) setPromResult(res);
+      })
+      .finally(() => {
+        if (!cancelled) setQueryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [executedQuery, applications]);
 
   const handleRestart = async (app: (typeof applications)[number]) => {
     if (!firebaseUser || !profile) return;
@@ -105,8 +200,6 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
     if (hrs > 0) return `${hrs}h ${mins}m`;
     return `${mins}m`;
   };
-
-  const promResult = evaluatePromQl(executedQuery, applications);
 
   const artifactContentMap: Record<ConfigArtifact, string> = {
     'prometheus.yml': buildPrometheusYml(applications),
@@ -136,76 +229,122 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
   };
 
   const windowOffset = timeWindow === '15m' ? 0 : timeWindow === '1h' ? 2 : timeWindow === '6h' ? 4 : 6;
-  const focusedCpuSeries = focusedApp
-    ? Array.from({ length: 14 }, (_, i) =>
-        i === 13
-          ? focusedApp.cpuPercent
-          : Math.max(4, Math.min(99, Math.round(focusedApp.cpuPercent + Math.sin(i + windowOffset) * 8)))
-      )
-    : [];
-  const focusedHeapSeries = focusedApp
-    ? Array.from({ length: 14 }, (_, i) =>
-        i === 13
-          ? focusedApp.jvmHeapMb
-          : Math.max(120, Math.round(focusedApp.jvmHeapMb + Math.cos(i + windowOffset) * 55))
-      )
-    : [];
-  const focusedRpsSeries = focusedApp
-    ? Array.from({ length: 14 }, (_, i) =>
-        Math.max(12, Math.round(85 + Math.sin(i * 0.8 + windowOffset) * 24 + (focusedApp.cpuPercent * 0.6)))
-      )
-    : [];
-  const focusedThreadsSeries = focusedApp
-    ? Array.from({ length: 14 }, (_, i) =>
-        Math.max(18, Math.round(42 + (focusedApp.cpuPercent * 0.4) + Math.cos(i + windowOffset) * 6))
-      )
-    : [];
+  const focusedCpuSeries =
+    liveSeries.cpu ??
+    (focusedApp
+      ? Array.from({ length: 14 }, (_, i) =>
+          i === 13
+            ? focusedApp.cpuPercent
+            : Math.max(4, Math.min(99, Math.round(focusedApp.cpuPercent + Math.sin(i + windowOffset) * 8)))
+        )
+      : []);
+  const focusedHeapSeries =
+    liveSeries.heap ??
+    (focusedApp
+      ? Array.from({ length: 14 }, (_, i) =>
+          i === 13
+            ? focusedApp.jvmHeapMb
+            : Math.max(120, Math.round(focusedApp.jvmHeapMb + Math.cos(i + windowOffset) * 55))
+        )
+      : []);
+  const focusedRpsSeries =
+    liveSeries.nginxRps ??
+    (focusedApp
+      ? Array.from({ length: 14 }, (_, i) =>
+          Math.max(12, Math.round(85 + Math.sin(i * 0.8 + windowOffset) * 24 + focusedApp.cpuPercent * 0.6))
+        )
+      : []);
+  const focusedMemorySeries =
+    liveSeries.memory ??
+    (focusedApp
+      ? Array.from({ length: 14 }, (_, i) =>
+          i === 13
+            ? focusedApp.memoryPercent
+            : Math.max(10, Math.min(99, Math.round(focusedApp.memoryPercent + Math.cos(i + windowOffset) * 6)))
+        )
+      : []);
+
+  const grafanaUrl = getGrafanaDashboardUrl();
+  const prometheusUrl = getPrometheusUiUrl();
 
   return (
     <div className="space-y-8">
-      <div className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="pb-5 border-b border-slate-200 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
             Infrastructure, Prometheus &amp; Grafana Telemetry
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Micrometer JVM metrics, PromQL query explorer, container recovery controls, and exportable Prometheus/Grafana stack definitions.
+            Live Prometheus TSDB metrics, PromQL query explorer, container recovery controls, and provisioned Grafana dashboards.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-fit shrink-0">
-          {(
-            [
-              { id: 'telemetry', label: 'Telemetry Panels' },
-              { id: 'promql', label: 'PromQL Explorer' },
-              { id: 'configs', label: 'Prometheus & Grafana Configs' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === tab.id
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3">
+          <span
+            className={`text-xs font-mono ${
+              promStatus.connected
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {promStatus.connected
+              ? `Prometheus Live (${promStatus.targetsUp}/${promStatus.targetsTotal} targets up)`
+              : 'Firestore Telemetry Mode (Run Docker Compose for :9090/:3001)'}
+          </span>
+
+          <a
+            href={grafanaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <span>Open Grafana</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+
+          <a
+            href={prometheusUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <span>Open Prometheus</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg w-fit shrink-0">
+            {(
+              [
+                { id: 'telemetry', label: 'Telemetry Panels' },
+                { id: 'promql', label: 'PromQL Explorer' },
+                { id: 'configs', label: 'Prometheus & Grafana Configs' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {activeTab === 'telemetry' && (
         <div className="space-y-8">
-          {/* Grafana-Style Multi-Panel Grid */}
           {focusedApp && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <label htmlFor="grafana-app-select" className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Grafana Panel Target
+                    Telemetry Panel Target
                   </label>
                   <select
                     id="grafana-app-select"
@@ -258,28 +397,27 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                   <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-                    HTTP Request Throughput
+                    {liveSeries.nginxRps ? 'Nginx Console Req Rate (Live)' : 'HTTP Request Throughput'}
                   </div>
                   <MiniPanelChart values={focusedRpsSeries} color="#0284c7" unit="req/s" />
                 </div>
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                   <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-                    JVM Live Threads
+                    Container Memory Usage ({timeWindow})
                   </div>
-                  <MiniPanelChart values={focusedThreadsSeries} color="#d97706" unit="threads" />
+                  <MiniPanelChart values={focusedMemorySeries} color="#d97706" unit="%" />
                 </div>
               </div>
             </div>
           )}
 
-          {/* Container & JVM Metrics Grid */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Container Health &amp; JVM Telemetry
               </h2>
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                Scrape interval: 15s
+                Scrape interval: 5s (Prometheus)
               </span>
             </div>
 
@@ -356,7 +494,6 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
             </div>
           </div>
 
-          {/* Prometheus & Alertmanager Rules */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -404,7 +541,7 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
                 PromQL Query Explorer
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Inspect instant vectors and range series across registered Spring Boot Actuator scrape targets.
+                Queries live Prometheus TSDB (`/prometheus-api/v1/query`) when Docker Compose is running, with automatic Firestore fallback in cloud preview.
               </p>
             </div>
 
@@ -419,10 +556,11 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
               <button
                 type="button"
                 onClick={() => setExecutedQuery(promQuery)}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={queryLoading}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>Execute Query</span>
+                <span>{queryLoading ? 'Querying...' : 'Execute Query'}</span>
               </button>
             </div>
 
@@ -444,61 +582,79 @@ export function InfrastructurePage({ data }: { data: PlatformDataState }) {
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                 Evaluation Result · {promResult.metricName}
               </h3>
-              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {promResult.rows.length} series
-              </span>
-            </div>
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {promResult.rows.map((row, idx) => (
-                <div
-                  key={idx}
-                  className="p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+              <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+                <span
+                  className={
+                    promResult.source === 'prometheus'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }
                 >
-                  <div className="space-y-1 min-w-0">
-                    <div className="font-mono text-xs text-slate-900 dark:text-slate-100 break-all">
-                      {row.metric}
-                      {'{'}
-                      {Object.entries(row.labels)
-                        .map(([k, v]) => `${k}="${v}"`)
-                        .join(', ')}
-                      {'}'}
-                    </div>
-                    <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      Current instant value: <span className="font-semibold text-blue-600 dark:text-blue-400">{row.value} {row.unit}</span>
-                    </div>
-                  </div>
-                  <div className="w-full lg:w-56 shrink-0">
-                    <svg viewBox="0 0 220 44" className="w-full h-11">
-                      {(() => {
-                        const minV = Math.min(...row.history);
-                        const maxV = Math.max(minV + 0.01, ...row.history);
-                        const points = row.history
-                          .map((val, i) => {
-                            const x = 4 + (i / Math.max(1, row.history.length - 1)) * 212;
-                            const y = 40 - ((val - minV) / (maxV - minV)) * 34;
-                            return `${x.toFixed(1)},${y.toFixed(1)}`;
-                          })
-                          .join(' ');
-                        return (
-                          <polyline
-                            fill="none"
-                            stroke="#2563eb"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            points={points}
-                          />
-                        );
-                      })()}
-                    </svg>
-                  </div>
-                </div>
-              ))}
+                  Source: {promResult.source === 'prometheus' ? 'Live Prometheus TSDB' : 'Firestore Fallback'}
+                </span>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {promResult.rows.length} series
+                </span>
+              </div>
             </div>
+            {promResult.rows.length === 0 ? (
+              <div className="p-6 text-xs text-slate-500 dark:text-slate-400">
+                No time-series returned yet for this expression. Ensure the app has synced metrics or try another preset.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {promResult.rows.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-mono text-xs text-slate-900 dark:text-slate-100 break-all">
+                        {row.metric}
+                        {'{'}
+                        {Object.entries(row.labels)
+                          .map(([k, v]) => `${k}="${v}"`)
+                          .join(', ')}
+                        {'}'}
+                      </div>
+                      <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        Current instant value: <span className="font-semibold text-blue-600 dark:text-blue-400">{row.value} {row.unit}</span>
+                      </div>
+                    </div>
+                    <div className="w-full lg:w-56 shrink-0">
+                      <svg viewBox="0 0 220 44" className="w-full h-11">
+                        {(() => {
+                          const minV = Math.min(...row.history);
+                          const maxV = Math.max(minV + 0.01, ...row.history);
+                          const points = row.history
+                            .map((val, i) => {
+                              const x = 4 + (i / Math.max(1, row.history.length - 1)) * 212;
+                              const y = 40 - ((val - minV) / (maxV - minV)) * 34;
+                              return `${x.toFixed(1)},${y.toFixed(1)}`;
+                            })
+                            .join(' ');
+                          return (
+                            <polyline
+                              fill="none"
+                              stroke="#2563eb"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={points}
+                            />
+                          );
+                        })()}
+                      </svg>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

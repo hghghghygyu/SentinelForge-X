@@ -10,24 +10,28 @@ export interface PromQlResultRow {
 
 export const PROMQL_PRESETS = [
   {
+    label: 'Live App CPU (%)',
+    query: 'sentinelforge_app_cpu_percent',
+  },
+  {
+    label: 'Live App Memory (%)',
+    query: 'sentinelforge_app_memory_percent',
+  },
+  {
+    label: 'Live JVM Heap (MB)',
+    query: 'sentinelforge_app_jvm_heap_mb',
+  },
+  {
+    label: 'Nginx HTTP Request Rate',
+    query: 'rate(nginx_http_requests_total[1m])',
+  },
+  {
+    label: 'Scrape Targets Up',
+    query: 'up',
+  },
+  {
     label: 'JVM Heap Usage Ratio',
     query: 'jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"}',
-  },
-  {
-    label: 'Container CPU Utilization',
-    query: 'rate(process_cpu_usage[1m]) * 100',
-  },
-  {
-    label: 'Container Memory Working Set',
-    query: 'container_memory_working_set_bytes / container_spec_memory_limit_bytes * 100',
-  },
-  {
-    label: 'HTTP 5xx Error Rate',
-    query: 'rate(http_server_requests_seconds_count{status=~"5.."}[2m])',
-  },
-  {
-    label: 'Spring Actuator Up Status',
-    query: 'up{job="spring-actuator"}',
   },
 ];
 

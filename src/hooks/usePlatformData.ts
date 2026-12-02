@@ -3,6 +3,7 @@ import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, toMillis } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { seedWorkspaceIfNeeded } from '../services/platformService';
+import { pushTelemetrySnapshot } from '../services/prometheusClient';
 import {
   AuditLogRecord,
   IncidentRecord,
@@ -224,6 +225,39 @@ export function usePlatformData(): PlatformDataState {
       unsubs.forEach((u) => u());
     };
   }, [firebaseUser, profile, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!firebaseUser || !profile || readyCount < 11) return;
+
+    const sendSnapshot = () => {
+      void pushTelemetrySnapshot({
+        applications,
+        incidents,
+        securityEvents,
+        ipBlocks,
+        executions,
+        scanFindings,
+      });
+    };
+
+    const debounceTimer = setTimeout(sendSnapshot, 350);
+    const heartbeatTimer = setInterval(sendSnapshot, 10000);
+
+    return () => {
+      clearTimeout(debounceTimer);
+      clearInterval(heartbeatTimer);
+    };
+  }, [
+    firebaseUser,
+    profile,
+    readyCount,
+    applications,
+    incidents,
+    securityEvents,
+    ipBlocks,
+    executions,
+    scanFindings,
+  ]);
 
   return {
     loading: Boolean(firebaseUser && readyCount < 11),
